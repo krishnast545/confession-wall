@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 
 type Category = "General" | "Love" | "College" | "Work";
@@ -12,7 +12,7 @@ interface Confession {
   category: Category;
   likes: number;
   likedByMe: boolean;
-  timestamp: Date;
+  timestamp: string; // stored as ISO string in localStorage
 }
 
 const CATEGORIES: Category[] = ["General", "Love", "College", "Work"];
@@ -32,8 +32,17 @@ const PLACEHOLDER_TEXTS = [
   "What you'd say if no one knew it was you…",
 ];
 
-function timeAgo(date: Date): string {
-  const seconds = Math.floor((Date.now() - date.getTime()) / 1000);
+const DEFAULT_CONFESSIONS: Confession[] = [
+  { id: "1", text: "I've been pretending to understand everything in meetings for two years. I still don't know what KPIs actually are.", category: "Work", likes: 47, likedByMe: false, timestamp: new Date(Date.now() - 3600000 * 2).toISOString() },
+  { id: "2", text: "I fell in love with my best friend's partner. I moved to another city and never told anyone why.", category: "Love", likes: 93, likedByMe: false, timestamp: new Date(Date.now() - 3600000 * 5).toISOString() },
+  { id: "3", text: "I graduated with honors but I cried every single exam night. The impostor syndrome never really left.", category: "College", likes: 61, likedByMe: false, timestamp: new Date(Date.now() - 86400000).toISOString() },
+  { id: "4", text: "Sometimes I open a new tab and just sit there for 20 minutes. I don't even know what I was going to search.", category: "General", likes: 29, likedByMe: false, timestamp: new Date(Date.now() - 86400000 * 2).toISOString() },
+];
+
+const STORAGE_KEY = "confession_wall_posts";
+
+function timeAgo(isoString: string): string {
+  const seconds = Math.floor((Date.now() - new Date(isoString).getTime()) / 1000);
   if (seconds < 60) return "just now";
   if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
   if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
@@ -67,7 +76,7 @@ function ConfessionCard({ confession, onLike }: { confession: Confession; onLike
         <CategoryBadge category={confession.category} />
         <span style={{ fontSize: 11, color: "rgba(255,255,255,0.3)", fontFamily: "monospace", flexShrink: 0 }}>{timeAgo(confession.timestamp)}</span>
       </div>
-      <p style={{ color: "rgba(255,255,255,0.8)", fontSize: 15, lineHeight: 1.7, fontWeight: 300, marginBottom: 20, margin: "0 0 20px 0" }}>{confession.text}</p>
+      <p style={{ color: "rgba(255,255,255,0.8)", fontSize: 15, lineHeight: 1.7, fontWeight: 300, margin: "0 0 20px 0" }}>{confession.text}</p>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
         <span style={{ fontSize: 11, color: "rgba(255,255,255,0.2)", fontFamily: "monospace" }}>anon</span>
         <motion.button
@@ -116,13 +125,8 @@ function EmptyState({ activeCategory }: { activeCategory: string }) {
 }
 
 export default function ConfessionWall() {
-  const [confessions, setConfessions] = useState<Confession[]>([
-    { id: "1", text: "I've been pretending to understand everything in meetings for two years. I still don't know what KPIs actually are.", category: "Work", likes: 47, likedByMe: false, timestamp: new Date(Date.now() - 3600000 * 2) },
-    { id: "2", text: "I fell in love with my best friend's partner. I moved to another city and never told anyone why.", category: "Love", likes: 93, likedByMe: false, timestamp: new Date(Date.now() - 3600000 * 5) },
-    { id: "3", text: "I graduated with honors but I cried every single exam night. The impostor syndrome never really left.", category: "College", likes: 61, likedByMe: false, timestamp: new Date(Date.now() - 86400000) },
-    { id: "4", text: "Sometimes I open a new tab and just sit there for 20 minutes. I don't even know what I was going to search.", category: "General", likes: 29, likedByMe: false, timestamp: new Date(Date.now() - 86400000 * 2) },
-  ]);
-
+  const [confessions, setConfessions] = useState<Confession[]>([]);
+  const [hydrated, setHydrated] = useState(false);
   const [text, setText] = useState("");
   const [category, setCategory] = useState<Category>("General");
   const [activeCategory, setActiveCategory] = useState("All");
@@ -130,6 +134,31 @@ export default function ConfessionWall() {
   const [isPosting, setIsPosting] = useState(false);
   const [charCount, setCharCount] = useState(0);
   const MAX_CHARS = 280;
+
+  // Load from localStorage on mount
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        setConfessions(JSON.parse(saved));
+      } else {
+        setConfessions(DEFAULT_CONFESSIONS);
+      }
+    } catch {
+      setConfessions(DEFAULT_CONFESSIONS);
+    }
+    setHydrated(true);
+  }, []);
+
+  // Save to localStorage whenever confessions change
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(confessions));
+    } catch {
+      // storage full or unavailable, silently fail
+    }
+  }, [confessions, hydrated]);
 
   const handleTextChange = (val: string) => {
     if (val.length <= MAX_CHARS) { setText(val); setCharCount(val.length); }
@@ -139,21 +168,30 @@ export default function ConfessionWall() {
     if (!text.trim() || isPosting) return;
     setIsPosting(true);
     await new Promise((r) => setTimeout(r, 500));
-    setConfessions((prev) => [{ id: Date.now().toString(), text: text.trim(), category, likes: 0, likedByMe: false, timestamp: new Date() }, ...prev]);
+    setConfessions((prev) => [
+      { id: Date.now().toString(), text: text.trim(), category, likes: 0, likedByMe: false, timestamp: new Date().toISOString() },
+      ...prev,
+    ]);
     setText(""); setCharCount(0); setIsPosting(false);
   };
 
   const handleLike = (id: string) => {
-    setConfessions((prev) => prev.map((c) => c.id === id ? { ...c, likes: c.likedByMe ? c.likes - 1 : c.likes + 1, likedByMe: !c.likedByMe } : c));
+    setConfessions((prev) =>
+      prev.map((c) => c.id === id ? { ...c, likes: c.likedByMe ? c.likes - 1 : c.likes + 1, likedByMe: !c.likedByMe } : c)
+    );
   };
 
   const filtered = useMemo(() => {
     const list = activeCategory === "All" ? confessions : confessions.filter((c) => c.category === activeCategory);
-    return sortMode === "top" ? [...list].sort((a, b) => b.likes - a.likes) : [...list].sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime());
+    return sortMode === "top"
+      ? [...list].sort((a, b) => b.likes - a.likes)
+      : [...list].sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
   }, [confessions, activeCategory, sortMode]);
 
   const charRatio = charCount / MAX_CHARS;
   const charColor = charRatio > 0.9 ? "#f87171" : charRatio > 0.7 ? "#fbbf24" : "rgba(255,255,255,0.25)";
+
+  if (!hydrated) return null; // prevent SSR mismatch
 
   return (
     <div style={{ minHeight: "100vh", backgroundColor: "#0a0a0f", color: "white", fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif", overflowX: "hidden" }}>
@@ -189,7 +227,7 @@ export default function ConfessionWall() {
 
         {/* Hero */}
         <motion.div initial={{ opacity: 0, y: -16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }} style={{ textAlign: "center", marginBottom: 40 }}>
-          <h1 style={{ fontSize: "clamp(1.8rem, 5vw, 3rem)", fontWeight: 900, letterSpacing: "-1px", marginBottom: 12, background: "linear-gradient(90deg, white 40%, rgba(255,255,255,0.45))", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent", margin: "0 0 12px 0" }}>
+          <h1 style={{ fontSize: "clamp(1.8rem, 5vw, 3rem)", fontWeight: 900, letterSpacing: "-1px", background: "linear-gradient(90deg, white 40%, rgba(255,255,255,0.45))", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent", margin: "0 0 12px 0" }}>
             Say it anonymously.
           </h1>
           <p style={{ color: "rgba(255,255,255,0.35)", fontSize: 16, fontWeight: 300, maxWidth: 400, margin: "0 auto" }}>
